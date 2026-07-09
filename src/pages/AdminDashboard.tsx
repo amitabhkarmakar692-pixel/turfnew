@@ -18,6 +18,7 @@ interface PitchSetting {
   name: string;
   open_time: number;
   close_time: number;
+  video_url?: string;
 }
 
 interface Booking {
@@ -133,7 +134,7 @@ export default function AdminDashboard() {
     setPricing(prev => prev.map(p => p.id === id ? { ...p, [field]: value } : p));
   };
 
-  const handlePitchChange = (id: string, field: keyof PitchSetting, value: number) => {
+  const handlePitchChange = (id: string, field: keyof PitchSetting, value: string | number) => {
     setPitchSettings(prev => prev.map(p => p.id === id ? { ...p, [field]: value } : p));
   };
 
@@ -155,7 +156,8 @@ export default function AdminDashboard() {
       for (const p of pitchSettings) {
         await supabase.from('pitch_settings').update({
           open_time: p.open_time,
-          close_time: p.close_time
+          close_time: p.close_time,
+          video_url: p.video_url
         }).eq('id', p.id);
       }
       
@@ -457,6 +459,17 @@ export default function AdminDashboard() {
                         className="mt-1 block w-full rounded-md border-zinc-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm border p-2.5"
                       />
                       <p className="text-xs text-zinc-500 mt-1">e.g., 23 for 11:00 PM</p>
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-sm font-medium text-zinc-700">Hero Background Video URL</label>
+                      <input
+                        type="text"
+                        value={pitch.video_url || ''}
+                        onChange={(e) => handlePitchChange(pitch.id, 'video_url', e.target.value)}
+                        className="mt-1 block w-full rounded-md border-zinc-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm border p-2.5"
+                        placeholder="e.g., https://assets.mixkit.co/videos/preview/mixkit-playing-football-on-a-wet-field-40093-large.mp4"
+                      />
+                      <p className="text-xs text-zinc-500 mt-1">Provide a direct MP4 link to play on the home page background.</p>
                     </div>
                   </div>
                 ))}

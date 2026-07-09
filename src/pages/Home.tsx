@@ -1,36 +1,69 @@
+import React, { useEffect, useState } from "react";
 import { Button } from "@/src/components/ui/Button";
 import { Clock, MapPin, Shield, Star, Trophy, Users } from "lucide-react";
 import { Link } from "react-router-dom";
+import { motion } from "motion/react";
+import { supabase } from "@/src/lib/supabase";
 
 export default function Home() {
+  const [videoUrl, setVideoUrl] = useState<string>("https://assets.mixkit.co/videos/preview/mixkit-playing-football-on-a-wet-field-40093-large.mp4");
+
+  useEffect(() => {
+    async function fetchSettings() {
+      try {
+        const { data, error } = await supabase
+          .from("pitch_settings")
+          .select("video_url")
+          .limit(1);
+        if (data && data.length > 0 && data[0].video_url) {
+          setVideoUrl(data[0].video_url);
+        }
+      } catch (err) {
+        console.error("Error fetching pitch background video:", err);
+      }
+    }
+    fetchSettings();
+  }, []);
+
   return (
     <div className="flex flex-col">
-      {/* Hero Section */}
-      <section className="relative overflow-hidden bg-zinc-900 pt-32 pb-40 lg:pt-48 lg:pb-56">
+      {/* Hero Section with Ambient Turf Video */}
+      <section className="relative overflow-hidden bg-zinc-950 pt-32 pb-40 lg:pt-48 lg:pb-56">
         <div className="absolute inset-0">
-          <img
-            src="https://images.unsplash.com/photo-1579952363873-27f3bade9f55?q=80&w=2000&auto=format&fit=crop"
-            alt="Football turf at night"
-            className="h-full w-full object-cover opacity-30"
+          <video
+            key={videoUrl}
+            src={videoUrl}
+            autoPlay
+            loop
+            muted
+            playsInline
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover opacity-35"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-zinc-900 via-zinc-900/40 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/40 to-transparent" />
         </div>
         
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 text-center">
-          <h1 className="text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-7xl">
-            Unleash Your Game at <span className="text-emerald-500">Xlade Turf</span>
-          </h1>
-          <p className="mx-auto mt-6 max-w-2xl text-lg text-zinc-300 sm:text-xl">
-            Premium FIFA-approved artificial grass. Floodlit pitches for 5v5 and 7v7 matches. Open 24/7 for the love of the game.
-          </p>
-          <div className="mt-10 flex items-center justify-center gap-4">
-            <Button size="lg" asChild>
-              <Link to="/booking">Book a Pitch</Link>
-            </Button>
-            <Button size="lg" variant="outline" className="bg-transparent text-white border-white hover:bg-white hover:text-zinc-900" asChild>
-              <Link to="/pricing">View Pricing</Link>
-            </Button>
-          </div>
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.8 }}
+          >
+            <h1 className="text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-7xl">
+              Unleash Your Game at <span className="text-emerald-500">Xlade Turf</span>
+            </h1>
+            <p className="mx-auto mt-6 max-w-2xl text-lg text-zinc-300 sm:text-xl">
+              Premium FIFA-approved artificial grass. Floodlit pitches for 5v5 and 7v7 matches. Open 24/7 for the love of the game.
+            </p>
+            <div className="mt-10 flex items-center justify-center gap-4">
+              <Button size="lg" asChild>
+                <Link to="/booking">Book a Pitch</Link>
+              </Button>
+              <Button size="lg" variant="outline" className="bg-transparent text-white border-white hover:bg-white hover:text-zinc-950" asChild>
+                <Link to="/pricing">View Pricing</Link>
+              </Button>
+            </div>
+          </motion.div>
         </div>
       </section>
 
@@ -102,3 +135,4 @@ export default function Home() {
     </div>
   );
 }
+
