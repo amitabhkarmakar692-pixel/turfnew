@@ -6,20 +6,45 @@ import { motion } from "motion/react";
 import { supabase } from "@/src/lib/supabase";
 
 export default function Home() {
+  const RELIABLE_FALLBACK_VIDEO = "https://cdn.plyr.io/static/demo/View_From_A_Blue_Moon_Trailer-576p.mp4";
   const [videoUrl, setVideoUrl] = useState<string>("https://assets.mixkit.co/videos/preview/mixkit-playing-football-on-a-wet-field-40093-large.mp4");
+  const [dbFetchStatus, setDbFetchStatus] = useState<string>("Idle");
 
   useEffect(() => {
     async function fetchSettings() {
+      console.log("[Home] Querying Supabase 'pitch_settings' table for background video...");
+      setDbFetchStatus("Fetching");
       try {
         const { data, error } = await supabase
           .from("pitch_settings")
           .select("video_url")
           .limit(1);
-        if (data && data.length > 0 && data[0].video_url) {
-          setVideoUrl(data[0].video_url);
+
+        if (error) {
+          console.error("[Home] Supabase error fetching pitch settings:", error);
+          setDbFetchStatus(`Error: ${error.message || error.code}`);
+          return;
+        }
+
+        console.log("[Home] Supabase response received:", data);
+
+        if (data && data.length > 0) {
+          const fetchedUrl = data[0].video_url;
+          if (fetchedUrl) {
+            console.log("[Home] Successfully retrieved video URL from DB:", fetchedUrl);
+            setVideoUrl(fetchedUrl);
+            setDbFetchStatus("Success");
+          } else {
+            console.warn("[Home] Database row exists but 'video_url' is empty or null. Using default fallback.");
+            setDbFetchStatus("Warning: Empty video_url in DB");
+          }
+        } else {
+          console.warn("[Home] No rows found in 'pitch_settings' table. Using default fallback.");
+          setDbFetchStatus("Warning: No records found");
         }
       } catch (err) {
-        console.error("Error fetching pitch background video:", err);
+        console.error("[Home] Critical error catching in fetchSettings:", err);
+        setDbFetchStatus("Exception thrown");
       }
     }
     fetchSettings();
@@ -30,6 +55,11 @@ export default function Home() {
       {/* Hero Section with Ambient Turf Video */}
       <section className="relative overflow-hidden bg-zinc-950 pt-32 pb-40 lg:pt-48 lg:pb-56">
         <div className="absolute inset-0">
+          {/* Stunning underlay stadium background image to guarantee we never see a blank screen */}
+          <div 
+            className="absolute inset-0 bg-cover bg-center opacity-30" 
+            style={{ backgroundImage: `url('https://images.unsplash.com/photo-1508098682722-e99c43a406b2?q=80&w=1920&auto=format&fit=crop')` }}
+          />
           <video
             key={videoUrl}
             src={videoUrl}
@@ -37,8 +67,51 @@ export default function Home() {
             loop
             muted
             playsInline
+            poster="https://images.unsplash.com/photo-1508098682722-e99c43a406b2?q=80&w=1920&auto=format&fit=crop"
             referrerPolicy="no-referrer"
             className="h-full w-full object-cover opacity-35"
+            onLoadStart={() => {
+              console.log(`[Video Event] Loading started for URL: ${videoUrl}`);
+            }}
+            onLoadedMetadata={(e) => {
+              const target = e.target as HTMLVideoElement;
+              console.log(`[Video Event] Metadata loaded successfully! Dimensions: ${target.videoWidth}x${target.videoHeight}, Duration: ${target.duration}s`);
+            }}
+            onCanPlay={() => {
+              console.log(`[Video Event] Can play video: ${videoUrl}`);
+            }}
+            onPlay={() => {
+              console.log(`[Video Event] Video playback started successfully!`);
+            }}
+            onWaiting={() => {
+              console.warn(`[Video Event] Video is waiting/buffering...`);
+            }}
+            onStalled={() => {
+              console.warn(`[Video Event] Video playing is stalled.`);
+            }}
+            onError={(e) => {
+              const target = e.target as HTMLVideoElement;
+              const error = target.error;
+              let errorMsg = "Unknown error";
+              if (error) {
+                switch (error.code) {
+                  case 1: errorMsg = "MEDIA_ERR_ABORTED (Fetching process aborted by user)"; break;
+                  case 2: errorMsg = "MEDIA_ERR_NETWORK (Network error occurred while fetching)"; break;
+                  case 3: errorMsg = "MEDIA_ERR_DECODE (Error decoding the media resource)"; break;
+                  case 4: errorMsg = "MEDIA_ERR_SRC_NOT_SUPPORTED (Format or URL source not supported)"; break;
+                }
+              }
+              console.error(`[Video Event] Error loading/playing video:`, {
+                code: error?.code,
+                message: error?.message || errorMsg,
+                src: videoUrl
+              });
+
+              if (videoUrl !== RELIABLE_FALLBACK_VIDEO) {
+                console.warn(`[Video Event] Primary video URL failed to load. Automatically falling back to unblocked high-performance CDN sports video: ${RELIABLE_FALLBACK_VIDEO}`);
+                setVideoUrl(RELIABLE_FALLBACK_VIDEO);
+              }
+            }}
           />
           <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/40 to-transparent" />
         </div>

@@ -42,6 +42,7 @@ export default function AdminDashboard() {
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [bookingToCancel, setBookingToCancel] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
+  const [videoErrors, setVideoErrors] = useState<Record<string, string>>({});
   
   // Manual booking state
   const [manualDate, setManualDate] = useState(format(new Date(), 'yyyy-MM-dd'));
@@ -465,11 +466,86 @@ export default function AdminDashboard() {
                       <input
                         type="text"
                         value={pitch.video_url || ''}
-                        onChange={(e) => handlePitchChange(pitch.id, 'video_url', e.target.value)}
+                        onChange={(e) => {
+                          handlePitchChange(pitch.id, 'video_url', e.target.value);
+                          setVideoErrors(prev => ({ ...prev, [pitch.id]: '' }));
+                        }}
                         className="mt-1 block w-full rounded-md border-zinc-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm border p-2.5"
                         placeholder="e.g., https://assets.mixkit.co/videos/preview/mixkit-playing-football-on-a-wet-field-40093-large.mp4"
                       />
                       <p className="text-xs text-zinc-500 mt-1">Provide a direct MP4 link to play on the home page background.</p>
+                      
+                      {/* Presets and Helpers */}
+                      <div className="mt-3 flex flex-wrap gap-2 items-center">
+                        <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Presets:</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handlePitchChange(pitch.id, 'video_url', 'https://cdn.plyr.io/static/demo/View_From_A_Blue_Moon_Trailer-576p.mp4');
+                            setVideoErrors(prev => ({ ...prev, [pitch.id]: '' }));
+                          }}
+                          className="px-2 py-1 text-xs bg-emerald-50 border border-emerald-200 text-emerald-700 rounded hover:bg-emerald-100 transition"
+                        >
+                          Cinematic Sports (Recommended - Unblocked)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handlePitchChange(pitch.id, 'video_url', 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4');
+                            setVideoErrors(prev => ({ ...prev, [pitch.id]: '' }));
+                          }}
+                          className="px-2 py-1 text-xs bg-zinc-100 border border-zinc-200 text-zinc-700 rounded hover:bg-zinc-200 transition"
+                        >
+                          Big Buck Bunny (Unblocked)
+                        </button>
+                      </div>
+
+                      {/* Live Video Preview Box */}
+                      {pitch.video_url && (
+                        <div className="mt-4 p-4 bg-zinc-50 rounded-xl border border-zinc-200">
+                          <span className="text-xs font-semibold text-zinc-500 block mb-2">Live URL Playback Status & Preview:</span>
+                          <div className="relative aspect-video max-w-sm rounded-lg overflow-hidden bg-black border border-zinc-300">
+                            <video
+                              key={pitch.video_url}
+                              src={pitch.video_url}
+                              controls
+                              muted
+                              playsInline
+                              className="w-full h-full object-cover"
+                              onLoadedMetadata={() => {
+                                setVideoErrors(prev => ({ ...prev, [pitch.id]: 'OK' }));
+                              }}
+                              onError={(e) => {
+                                const target = e.target as HTMLVideoElement;
+                                const error = target.error;
+                                let msg = "Blocked, invalid, or returned an error.";
+                                if (error) {
+                                  if (error.code === 2) msg = "Network error or CORS block.";
+                                  else if (error.code === 4) msg = "Format not supported or 403 Forbidden.";
+                                }
+                                setVideoErrors(prev => ({ ...prev, [pitch.id]: `Error: ${msg}` }));
+                              }}
+                            />
+                          </div>
+                          
+                          {videoErrors[pitch.id] === 'OK' ? (
+                            <p className="text-xs text-emerald-600 mt-2 font-medium flex items-center gap-1">
+                              <span>●</span> Video URL is verified and loading successfully!
+                            </p>
+                          ) : videoErrors[pitch.id] ? (
+                            <div className="mt-2 text-xs text-red-600 bg-red-50 p-2.5 rounded-lg border border-red-200">
+                              <p className="font-semibold">⚠️ Playback Error Detected:</p>
+                              <p className="mt-0.5">{videoErrors[pitch.id]}</p>
+                              <p className="mt-1 text-[11px] text-red-500 leading-normal">
+                                Some stock providers (like Mixkit) actively block embedding on external websites (403 Forbidden). 
+                                If this URL is blocked, the home page will automatically use the high-performance Cinematic Sports fallback video to keep your site gorgeous.
+                              </p>
+                            </div>
+                          ) : (
+                            <p className="text-xs text-zinc-500 mt-2">Checking stream connection...</p>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
