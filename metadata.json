@@ -1,0 +1,6 @@
+{
+  "name": "Xlade Turf Booking",
+  "description": "A booking system and pricing platform for Xlade Turf.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
