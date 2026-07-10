@@ -115,33 +115,129 @@ export default function AdminDashboard() {
     setUploading(prev => ({ ...prev, [pitchId]: true }));
     setUploadError(prev => ({ ...prev, [pitchId]: "" }));
 
-    const formData = new FormData();
-    formData.append("file", file);
-
     try {
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
+      let fileToUpload: File | Blob = file;
 
-      if (!res.ok) {
-        throw new Error(`Server returned status: ${res.status}`);
+      // Automatically compress images to optimize space and upload faster
+      if (isImage && file.size > 1 * 1024 * 1024) {
+        try {
+          fileToUpload = await new Promise<File>((resolve) => {
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = (event) => {
+              const img = new Image();
+              img.src = event.target?.result as string;
+              img.onload = () => {
+                const canvas = document.createElement('canvas');
+                let width = img.width;
+                let height = img.height;
+                const MAX_WIDTH = 1600;
+                const MAX_HEIGHT = 1600;
+                
+                if (width > height) {
+                  if (width > MAX_WIDTH) {
+                    height *= MAX_WIDTH / width;
+                    width = MAX_WIDTH;
+                  }
+                } else {
+                  if (height > MAX_HEIGHT) {
+                    width *= MAX_HEIGHT / height;
+                    height = MAX_HEIGHT;
+                  }
+                }
+                
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                ctx?.drawImage(img, 0, 0, width, height);
+                
+                canvas.toBlob(
+                  (blob) => {
+                    if (blob && blob.size < file.size) {
+                      resolve(new File([blob], file.name, { type: 'image/jpeg' }));
+                    } else {
+                      resolve(file);
+                    }
+                  },
+                  'image/jpeg',
+                  0.82
+                );
+              };
+              img.onerror = () => resolve(file);
+            };
+            reader.onerror = () => resolve(file);
+          });
+        } catch (compressErr) {
+          console.warn("Image compression failed, uploading original:", compressErr);
+        }
       }
 
-      const data = await res.json();
-      if (data.url) {
-        const currentPitch = pitchSettings.find(p => p.id === pitchId);
-        const currentItems = parseMediaItems(currentPitch?.video_url);
-        const newItem: MediaItem = {
-          id: `media-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
-          url: data.url,
-          type: isImage ? 'image' : 'video'
-        };
-        updateMediaItems(pitchId, [...currentItems, newItem]);
-        setVideoErrors(prev => ({ ...prev, [pitchId]: "OK" }));
-      } else {
-        throw new Error("No URL returned in response");
+      const bucketName = 'pitch-media';
+      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+      const ext = file.name.substring(file.name.lastIndexOf('.'));
+      const filename = `uploads/${uniqueSuffix}${ext}`;
+
+      // Upload file directly to Supabase Storage
+      let { data: uploadData, error: uploadErr } = await supabase.storage
+        .from(bucketName)
+        .upload(filename, fileToUpload, {
+          cacheControl: '3600',
+          upsert: true
+        });
+
+      // If the bucket doesn't exist, try to create it automatically and retry
+      if (uploadErr && (uploadErr.message?.includes('not found') || uploadErr.message?.includes('bucket'))) {
+        console.log("Bucket not found. Attempting to create bucket:", bucketName);
+        const { error: createErr } = await supabase.storage.createBucket(bucketName, {
+          public: true
+        });
+        
+        if (!createErr) {
+          const retry = await supabase.storage
+            .from(bucketName)
+            .upload(filename, fileToUpload, {
+              cacheControl: '3600',
+              upsert: true
+            });
+          uploadData = retry.data;
+          uploadErr = retry.error;
+        }
       }
+
+      if (uploadErr) {
+        throw new Error(
+          `Supabase Storage upload failed: ${uploadErr.message}. \n\n` +
+          `How to fix this in your Supabase project:\n` +
+          `1. Go to your Supabase Dashboard -> Storage.\n` +
+          `2. Create a new public bucket named "${bucketName}".\n` +
+          `3. Run this SQL in your Supabase SQL Editor to configure bucket and policies:\n\n` +
+          `INSERT INTO storage.buckets (id, name, public) VALUES ('${bucketName}', '${bucketName}', true) ON CONFLICT DO NOTHING;\n` +
+          `CREATE POLICY "Allow Public Access" ON storage.objects FOR SELECT USING (bucket_id = '${bucketName}');\n` +
+          `CREATE POLICY "Allow Public Uploads" ON storage.objects FOR INSERT WITH CHECK (bucket_id = '${bucketName}');\n` +
+          `CREATE POLICY "Allow Public Updates" ON storage.objects FOR UPDATE USING (bucket_id = '${bucketName}');`
+        );
+      }
+
+      // Get public URL
+      const { data: publicUrlData } = supabase.storage
+        .from(bucketName)
+        .getPublicUrl(filename);
+
+      const publicUrl = publicUrlData?.publicUrl;
+
+      if (!publicUrl) {
+        throw new Error("Failed to retrieve public URL from Supabase Storage.");
+      }
+
+      const currentPitch = pitchSettings.find(p => p.id === pitchId);
+      const currentItems = parseMediaItems(currentPitch?.video_url);
+      const newItem: MediaItem = {
+        id: `media-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+        url: publicUrl,
+        type: isImage ? 'image' : 'video'
+      };
+      updateMediaItems(pitchId, [...currentItems, newItem]);
+      setVideoErrors(prev => ({ ...prev, [pitchId]: "OK" }));
     } catch (error: any) {
       console.error("Upload error:", error);
       setUploadError(prev => ({ ...prev, [pitchId]: `Upload failed: ${error.message || error}` }));
@@ -223,17 +319,97 @@ export default function AdminDashboard() {
 
   const fetchSettings = async () => {
     setLoading(true);
+    setMessage(null);
     try {
       const [pricingRes, pitchRes] = await Promise.all([
         supabase.from('pricing_settings').select('*').order('type'),
         supabase.from('pitch_settings').select('*').limit(1)
       ]);
 
-      if (pricingRes.data) setPricing(pricingRes.data);
-      if (pitchRes.data) setPitchSettings(pitchRes.data);
-    } catch (error) {
+      // 1. Check if tables do not exist (suggest running the SQL file)
+      const dbError = pricingRes.error || pitchRes.error;
+      if (dbError) {
+        if (dbError.message?.includes('relation') || dbError.message?.includes('does not exist')) {
+          setMessage({
+            type: 'error',
+            text: 'Database tables not found in Supabase! To fix this, please go to your Supabase Dashboard SQL Editor, copy the contents of the "supabase_schema.sql" file from this project root, and run it to create the required tables.'
+          });
+          setLoading(false);
+          return;
+        }
+        throw dbError;
+      }
+
+      let pricingData = pricingRes.data || [];
+      let pitchData = pitchRes.data || [];
+
+      // 2. Auto-seed Pricing Settings if empty
+      if (pricingData.length === 0) {
+        const defaultPricing = [
+          {
+            name: 'Off-Peak (Morning)',
+            type: 'off-peak',
+            price: 30,
+            description: 'Perfect for early risers and morning practices.',
+            time_range: '6:00 AM - 4:00 PM (Mon-Fri)',
+            features: ['Standard 5v5/7v7 Pitch', 'Locker room access']
+          },
+          {
+            name: 'Peak Hours (Evening)',
+            type: 'peak',
+            price: 50,
+            description: 'The prime time for competitive matches after work.',
+            time_range: '4:00 PM - 12:00 AM (Mon-Fri)',
+            features: ['Stadium Floodlights', 'Complimentary water bottles']
+          },
+          {
+            name: 'Weekends & Holidays',
+            type: 'weekend',
+            price: 40,
+            description: 'Full day access rates for weekend warriors.',
+            time_range: 'All Day (Sat-Sun)',
+            features: ['Tournament support available', 'Free bibs & balls rental']
+          }
+        ];
+
+        const { data: insertedPricing, error: insertPricingErr } = await supabase
+          .from('pricing_settings')
+          .insert(defaultPricing)
+          .select();
+
+        if (!insertPricingErr && insertedPricing) {
+          pricingData = insertedPricing;
+        } else if (insertPricingErr) {
+          console.error('Failed to auto-seed pricing settings:', insertPricingErr);
+        }
+      }
+
+      // 3. Auto-seed Pitch Settings if empty
+      if (pitchData.length === 0) {
+        const defaultPitch = {
+          name: 'Main Pitch',
+          open_time: 6,
+          close_time: 23,
+          video_url: 'https://assets.mixkit.co/videos/preview/mixkit-playing-football-on-a-wet-field-40093-large.mp4'
+        };
+
+        const { data: insertedPitch, error: insertPitchErr } = await supabase
+          .from('pitch_settings')
+          .insert(defaultPitch)
+          .select();
+
+        if (!insertPitchErr && insertedPitch) {
+          pitchData = insertedPitch;
+        } else if (insertPitchErr) {
+          console.error('Failed to auto-seed pitch settings:', insertPitchErr);
+        }
+      }
+
+      setPricing(pricingData);
+      setPitchSettings(pitchData);
+    } catch (error: any) {
       console.error('Error fetching settings:', error);
-      setMessage({ type: 'error', text: 'Failed to load settings.' });
+      setMessage({ type: 'error', text: error.message || 'Failed to load settings.' });
     } finally {
       setLoading(false);
     }

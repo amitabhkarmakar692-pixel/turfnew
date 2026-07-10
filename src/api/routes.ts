@@ -1,22 +1,13 @@
 import { Router } from "express";
 import multer from "multer";
 import path from "path";
+import fs from "fs";
 
 const router = Router();
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.join(process.cwd(), "uploads"));
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    const ext = path.extname(file.originalname);
-    cb(null, file.fieldname + "-" + uniqueSuffix + ext);
-  }
-});
-
+// Use memory storage to remain compatible with serverless/read-only environments like Vercel
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: {
     fileSize: 100 * 1024 * 1024, // 100MB limit for videos and media files
   }
@@ -161,13 +152,36 @@ router.get("/payment/due", async (req, res) => {
   }
 });
 
-router.post("/upload", upload.single("file"), (req, res) => {
+router.post("/upload", upload.single("file"), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: "No file uploaded" });
     }
-    const fileUrl = `/uploads/${req.file.filename}`;
-    res.json({ url: fileUrl });
+
+    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
+    const ext = path.extname(req.file.originalname);
+    const filename = req.file.fieldname + "-" + uniqueSuffix + ext;
+    const uploadsDir = path.join(process.cwd(), "uploads");
+
+    try {
+      // Ensure local uploads directory exists
+      if (!fs.existsSync(uploadsDir)) {
+        fs.mkdirSync(uploadsDir, { recursive: true });
+      }
+
+      const filePath = path.join(uploadsDir, filename);
+      fs.writeFileSync(filePath, req.file.buffer);
+
+      const fileUrl = `/uploads/${filename}`;
+      return res.json({ url: fileUrl });
+    } catch (writeError: any) {
+      console.warn("Could not write file to disk (likely read-only filesystem on Vercel). Falling back to Base64 encoding:", writeError.message);
+      
+      // Fallback: Convert to Base64 data URL
+      const base64Data = req.file.buffer.toString("base64");
+      const dataUrl = `data:${req.file.mimetype};base64,${base64Data}`;
+      return res.json({ url: dataUrl });
+    }
   } catch (error: any) {
     console.error("File upload error:", error);
     res.status(500).json({ error: error.message });
