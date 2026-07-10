@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/src/lib/supabase';
 import { Button } from '@/src/components/ui/Button';
 import { format } from 'date-fns';
+import { Upload, Loader2, Video, Image as ImageIcon, CheckCircle, AlertTriangle, ArrowUp, ArrowDown, Plus, Trash2 } from 'lucide-react';
 
 interface PricingSetting {
   id: string;
@@ -11,6 +12,12 @@ interface PricingSetting {
   price: number;
   description: string;
   time_range: string;
+}
+
+interface MediaItem {
+  id: string;
+  url: string;
+  type: 'video' | 'image';
 }
 
 interface PitchSetting {
@@ -43,8 +50,150 @@ export default function AdminDashboard() {
   const [bookingToCancel, setBookingToCancel] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [videoErrors, setVideoErrors] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState<Record<string, boolean>>({});
+  const [uploadError, setUploadError] = useState<Record<string, string>>({});
+
+  const parseMediaItems = (videoUrlStr: string | undefined): MediaItem[] => {
+    if (!videoUrlStr) return [];
+    try {
+      if (videoUrlStr.startsWith('[') && videoUrlStr.endsWith(']')) {
+        const parsed = JSON.parse(videoUrlStr);
+        if (Array.isArray(parsed)) {
+          return parsed.map((item: any, idx: number) => {
+            if (typeof item === 'string') {
+              const isImg = item.match(/\.(jpeg|jpg|gif|png|webp|svg)/i) || item.includes('unsplash.com') || item.includes('images.unsplash.com');
+              return {
+                id: `media-${idx}-${Math.random().toString(36).substring(2, 5)}`,
+                url: item,
+                type: isImg ? 'image' as const : 'video' as const
+              };
+            }
+            const itemUrl = item.url || '';
+            const isImg = itemUrl.match(/\.(jpeg|jpg|gif|png|webp|svg)/i) || itemUrl.includes('unsplash.com') || itemUrl.includes('images.unsplash.com');
+            return {
+              id: item.id || `media-${idx}-${Math.random().toString(36).substring(2, 5)}`,
+              url: itemUrl,
+              type: item.type || (isImg ? 'image' as const : 'video' as const)
+            };
+          });
+        }
+      }
+    } catch (e) {
+      console.error("Error parsing video_url field as JSON:", e);
+    }
+    
+    return videoUrlStr.split(',').map(u => u.trim()).filter(Boolean).map((url, idx) => {
+      const isImg = url.match(/\.(jpeg|jpg|gif|png|webp|svg)/i) || url.includes('unsplash.com') || url.includes('images.unsplash.com');
+      return {
+        id: `media-${idx}`,
+        url,
+        type: isImg ? 'image' as const : 'video' as const
+      };
+    });
+  };
+
+  const updateMediaItems = (pitchId: string, items: MediaItem[]) => {
+    const serialized = JSON.stringify(items.map(item => ({ url: item.url, type: item.type })));
+    handlePitchChange(pitchId, 'video_url', serialized);
+  };
+
+  const handleFileUpload = async (pitchId: string, file: File) => {
+    if (!file) return;
+
+    const isVideo = file.type.startsWith("video/");
+    const isImage = file.type.startsWith("image/");
+    if (!isVideo && !isImage) {
+      setUploadError(prev => ({ ...prev, [pitchId]: "Please upload a valid image or video file (MP4, PNG, JPG, etc)." }));
+      return;
+    }
+
+    if (file.size > 100 * 1024 * 1024) {
+      setUploadError(prev => ({ ...prev, [pitchId]: "File size exceeds the 100MB limit." }));
+      return;
+    }
+
+    setUploading(prev => ({ ...prev, [pitchId]: true }));
+    setUploadError(prev => ({ ...prev, [pitchId]: "" }));
+
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+      const res = await fetch("/api/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!res.ok) {
+        throw new Error(`Server returned status: ${res.status}`);
+      }
+
+      const data = await res.json();
+      if (data.url) {
+        const currentPitch = pitchSettings.find(p => p.id === pitchId);
+        const currentItems = parseMediaItems(currentPitch?.video_url);
+        const newItem: MediaItem = {
+          id: `media-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+          url: data.url,
+          type: isImage ? 'image' : 'video'
+        };
+        updateMediaItems(pitchId, [...currentItems, newItem]);
+        setVideoErrors(prev => ({ ...prev, [pitchId]: "OK" }));
+      } else {
+        throw new Error("No URL returned in response");
+      }
+    } catch (error: any) {
+      console.error("Upload error:", error);
+      setUploadError(prev => ({ ...prev, [pitchId]: `Upload failed: ${error.message || error}` }));
+    } finally {
+      setUploading(prev => ({ ...prev, [pitchId]: false }));
+    }
+  };
+
+  const addPreset = (pitchId: string, url: string, type: 'video' | 'image') => {
+    const currentPitch = pitchSettings.find(p => p.id === pitchId);
+    const currentItems = parseMediaItems(currentPitch?.video_url);
+    const newItem: MediaItem = {
+      id: `media-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+      url,
+      type
+    };
+    updateMediaItems(pitchId, [...currentItems, newItem]);
+  };
+
+  const moveMediaItem = (pitchId: string, index: number, direction: 'up' | 'down') => {
+    const currentPitch = pitchSettings.find(p => p.id === pitchId);
+    if (!currentPitch) return;
+    const items = [...parseMediaItems(currentPitch.video_url)];
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= items.length) return;
+    
+    const temp = items[index];
+    items[index] = items[targetIndex];
+    items[targetIndex] = temp;
+    
+    updateMediaItems(pitchId, items);
+  };
+
+  const deleteMediaItem = (pitchId: string, index: number) => {
+    const currentPitch = pitchSettings.find(p => p.id === pitchId);
+    if (!currentPitch) return;
+    const items = [...parseMediaItems(currentPitch.video_url)];
+    items.splice(index, 1);
+    updateMediaItems(pitchId, items);
+  };
+
+  const updateMediaItemField = (pitchId: string, index: number, field: keyof MediaItem, value: string) => {
+    const currentPitch = pitchSettings.find(p => p.id === pitchId);
+    if (!currentPitch) return;
+    const items = [...parseMediaItems(currentPitch.video_url)];
+    items[index] = { ...items[index], [field]: value } as any;
+    updateMediaItems(pitchId, items);
+  };
   
   // Manual booking state
+  const [customUrl, setCustomUrl] = useState('');
+  const [customType, setCustomType] = useState<'video' | 'image'>('image');
   const [manualDate, setManualDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [manualHour, setManualHour] = useState<number>(12);
   const [manualName, setManualName] = useState('');
@@ -461,89 +610,267 @@ export default function AdminDashboard() {
                       />
                       <p className="text-xs text-zinc-500 mt-1">e.g., 23 for 11:00 PM</p>
                     </div>
-                    <div className="md:col-span-2">
-                      <label className="block text-sm font-medium text-zinc-700">Hero Background Video URL</label>
-                      <input
-                        type="text"
-                        value={pitch.video_url || ''}
-                        onChange={(e) => {
-                          handlePitchChange(pitch.id, 'video_url', e.target.value);
-                          setVideoErrors(prev => ({ ...prev, [pitch.id]: '' }));
-                        }}
-                        className="mt-1 block w-full rounded-md border-zinc-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm border p-2.5"
-                        placeholder="e.g., https://assets.mixkit.co/videos/preview/mixkit-playing-football-on-a-wet-field-40093-large.mp4"
-                      />
-                      <p className="text-xs text-zinc-500 mt-1">Provide a direct MP4 link to play on the home page background.</p>
-                      
-                      {/* Presets and Helpers */}
-                      <div className="mt-3 flex flex-wrap gap-2 items-center">
-                        <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Presets:</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handlePitchChange(pitch.id, 'video_url', 'https://cdn.plyr.io/static/demo/View_From_A_Blue_Moon_Trailer-576p.mp4');
-                            setVideoErrors(prev => ({ ...prev, [pitch.id]: '' }));
-                          }}
-                          className="px-2 py-1 text-xs bg-emerald-50 border border-emerald-200 text-emerald-700 rounded hover:bg-emerald-100 transition"
-                        >
-                          Cinematic Sports (Recommended - Unblocked)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handlePitchChange(pitch.id, 'video_url', 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4');
-                            setVideoErrors(prev => ({ ...prev, [pitch.id]: '' }));
-                          }}
-                          className="px-2 py-1 text-xs bg-zinc-100 border border-zinc-200 text-zinc-700 rounded hover:bg-zinc-200 transition"
-                        >
-                          Big Buck Bunny (Unblocked)
-                        </button>
+                    <div className="md:col-span-2 space-y-6">
+                      <div>
+                        <h3 className="text-base font-semibold text-zinc-900 flex items-center gap-2">
+                          🖼️ Hero Background Media Sequence
+                        </h3>
+                        <p className="text-xs text-zinc-500 mt-1">
+                          Manage the videos and images played on the Home Page hero section. If there is a video, it plays in a loop. If there are multiple images, they transition/crossfade one after another in a loop, sorted by your sequence below.
+                        </p>
                       </div>
 
-                      {/* Live Video Preview Box */}
-                      {pitch.video_url && (
-                        <div className="mt-4 p-4 bg-zinc-50 rounded-xl border border-zinc-200">
-                          <span className="text-xs font-semibold text-zinc-500 block mb-2">Live URL Playback Status & Preview:</span>
-                          <div className="relative aspect-video max-w-sm rounded-lg overflow-hidden bg-black border border-zinc-300">
-                            <video
-                              key={pitch.video_url}
-                              src={pitch.video_url}
-                              controls
-                              muted
-                              playsInline
-                              className="w-full h-full object-cover"
-                              onLoadedMetadata={() => {
-                                setVideoErrors(prev => ({ ...prev, [pitch.id]: 'OK' }));
-                              }}
-                              onError={(e) => {
-                                const target = e.target as HTMLVideoElement;
-                                const error = target.error;
-                                let msg = "Blocked, invalid, or returned an error.";
-                                if (error) {
-                                  if (error.code === 2) msg = "Network error or CORS block.";
-                                  else if (error.code === 4) msg = "Format not supported or 403 Forbidden.";
-                                }
-                                setVideoErrors(prev => ({ ...prev, [pitch.id]: `Error: ${msg}` }));
-                              }}
-                            />
+                      {/* Display current media sequence */}
+                      <div className="space-y-3">
+                        <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block">Current Sequence:</span>
+                        {parseMediaItems(pitch.video_url).length === 0 ? (
+                          <div className="p-6 bg-zinc-50 rounded-xl border border-dashed border-zinc-300 text-center text-sm text-zinc-500">
+                            No background media items set. A beautiful fallback stadium image will be used.
                           </div>
-                          
-                          {videoErrors[pitch.id] === 'OK' ? (
-                            <p className="text-xs text-emerald-600 mt-2 font-medium flex items-center gap-1">
-                              <span>●</span> Video URL is verified and loading successfully!
-                            </p>
-                          ) : videoErrors[pitch.id] ? (
-                            <div className="mt-2 text-xs text-red-600 bg-red-50 p-2.5 rounded-lg border border-red-200">
-                              <p className="font-semibold">⚠️ Playback Error Detected:</p>
-                              <p className="mt-0.5">{videoErrors[pitch.id]}</p>
-                              <p className="mt-1 text-[11px] text-red-500 leading-normal">
-                                Some stock providers (like Mixkit) actively block embedding on external websites (403 Forbidden). 
-                                If this URL is blocked, the home page will automatically use the high-performance Cinematic Sports fallback video to keep your site gorgeous.
-                              </p>
+                        ) : (
+                          <div className="space-y-3 max-h-[350px] overflow-y-auto pr-1">
+                            {parseMediaItems(pitch.video_url).map((media, index, arr) => (
+                              <div key={media.id} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 p-3 bg-zinc-50 rounded-xl border border-zinc-200 shadow-sm">
+                                <div className="flex items-center gap-2.5">
+                                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold shrink-0">
+                                    {index + 1}
+                                  </span>
+                                  <div className="h-12 w-12 rounded-lg bg-zinc-800 flex items-center justify-center overflow-hidden border border-zinc-200 shrink-0">
+                                    {media.type === 'image' ? (
+                                      <img src={media.url} alt="Thumbnail" className="h-full w-full object-cover" />
+                                    ) : (
+                                      <Video className="h-5 w-5 text-emerald-400" />
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex-1 min-w-0">
+                                  <input
+                                    type="text"
+                                    value={media.url}
+                                    onChange={(e) => updateMediaItemField(pitch.id, index, 'url', e.target.value)}
+                                    className="block w-full rounded-md border-zinc-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 text-xs border p-1.5 font-mono"
+                                    placeholder="Media URL"
+                                  />
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <select
+                                    value={media.type}
+                                    onChange={(e) => updateMediaItemField(pitch.id, index, 'type', e.target.value as any)}
+                                    className="rounded-md border-zinc-300 text-xs shadow-sm focus:border-emerald-500 focus:ring-emerald-500 border p-1.5"
+                                  >
+                                    <option value="image">🖼️ Image</option>
+                                    <option value="video">📹 Video</option>
+                                  </select>
+
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={index === 0}
+                                      onClick={() => moveMediaItem(pitch.id, index, 'up')}
+                                      className="p-1.5 text-zinc-500 hover:text-emerald-600 hover:bg-emerald-50 rounded disabled:opacity-30 transition"
+                                      title="Move Up"
+                                    >
+                                      <ArrowUp className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={index === arr.length - 1}
+                                      onClick={() => moveMediaItem(pitch.id, index, 'down')}
+                                      className="p-1.5 text-zinc-500 hover:text-emerald-600 hover:bg-emerald-50 rounded disabled:opacity-30 transition"
+                                      title="Move Down"
+                                    >
+                                      <ArrowDown className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteMediaItem(pitch.id, index)}
+                                      className="p-1.5 text-zinc-500 hover:text-red-600 hover:bg-red-50 rounded transition"
+                                      title="Delete"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Add new link item manually */}
+                      <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-200">
+                        <span className="text-xs font-semibold text-zinc-600 block mb-2">➕ Add Custom Media Link to Sequence:</span>
+                        <div className="flex flex-col sm:flex-row gap-3">
+                          <input
+                            type="text"
+                            value={customUrl}
+                            onChange={(e) => setCustomUrl(e.target.value)}
+                            placeholder="Paste direct MP4 video link or Unsplash image link..."
+                            className="flex-1 rounded-md border-zinc-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 text-sm border p-2"
+                          />
+                          <div className="flex gap-2">
+                            <select
+                              value={customType}
+                              onChange={(e) => setCustomType(e.target.value as any)}
+                              className="rounded-md border-zinc-300 text-sm shadow-sm focus:border-emerald-500 focus:ring-emerald-500 border p-2"
+                            >
+                              <option value="image">🖼️ Image</option>
+                              <option value="video">📹 Video</option>
+                            </select>
+                            <Button
+                              type="button"
+                              onClick={() => {
+                                if (!customUrl.trim()) return;
+                                addPreset(pitch.id, customUrl.trim(), customType);
+                                setCustomUrl('');
+                              }}
+                              className="flex items-center gap-1.5"
+                            >
+                              <Plus className="h-4 w-4" /> Add
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Direct File Upload Zone */}
+                      <div>
+                        <label className="block text-sm font-medium text-zinc-700 mb-2">Upload New Hero Background Media File</label>
+                        <div 
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.currentTarget.classList.add('border-emerald-500', 'bg-emerald-50/50');
+                          }}
+                          onDragLeave={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.currentTarget.classList.remove('border-emerald-500', 'bg-emerald-50/50');
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.currentTarget.classList.remove('border-emerald-500', 'bg-emerald-50/50');
+                            const file = e.dataTransfer.files?.[0];
+                            if (file) {
+                              handleFileUpload(pitch.id, file);
+                            }
+                          }}
+                          className="border-2 border-dashed border-zinc-300 rounded-xl p-6 flex flex-col items-center justify-center bg-white cursor-pointer hover:border-emerald-500 hover:bg-zinc-50/50 transition-all duration-200"
+                        >
+                          <input 
+                            type="file" 
+                            id={`file-upload-${pitch.id}`}
+                            className="hidden" 
+                            accept="video/*,image/*" 
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                handleFileUpload(pitch.id, file);
+                              }
+                            }}
+                          />
+                          <label htmlFor={`file-upload-${pitch.id}`} className="cursor-pointer flex flex-col items-center justify-center w-full">
+                            {uploading[pitch.id] ? (
+                              <div className="flex flex-col items-center gap-2">
+                                <Loader2 className="h-8 w-8 text-emerald-500 animate-spin" />
+                                <span className="text-sm font-medium text-zinc-600">Uploading your file to server...</span>
+                                <span className="text-xs text-zinc-400">Please do not close this page</span>
+                              </div>
+                            ) : (
+                              <div className="flex flex-col items-center gap-2 text-center">
+                                <div className="p-3 bg-zinc-50 rounded-full border border-zinc-200 text-zinc-400 hover:text-emerald-500">
+                                  <Upload className="h-6 w-6" />
+                                </div>
+                                <p className="text-sm font-semibold text-zinc-700">
+                                  Click to upload <span className="text-emerald-600">or drag and drop</span>
+                                </p>
+                                <p className="text-xs text-zinc-500">
+                                  Direct MP4, WEBM video or JPG, PNG, WEBP image (max. 100MB)
+                                </p>
+                              </div>
+                            )}
+                          </label>
+                        </div>
+                        
+                        {uploadError[pitch.id] && (
+                          <div className="mt-2.5 p-3 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2.5 text-xs text-red-700">
+                            <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
+                            <div>
+                              <p className="font-semibold">Upload failed</p>
+                              <p className="mt-0.5">{uploadError[pitch.id]}</p>
                             </div>
-                          ) : (
-                            <p className="text-xs text-zinc-500 mt-2">Checking stream connection...</p>
-                          )}
+                          </div>
+                        )}
+                      </div>
+                      
+                      {/* Presets and Helpers */}
+                      <div className="mt-3 flex flex-col gap-2">
+                        <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Add Turf & Stadium Presets to Sequence:</span>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => addPreset(pitch.id, 'https://images.unsplash.com/photo-1508098682722-e99c43a406b2?q=80&w=1920&auto=format&fit=crop', 'image')}
+                            className="px-2.5 py-1 text-xs bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg hover:bg-emerald-100 transition"
+                          >
+                            🏟️ Stadium Lights (Preset Image)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => addPreset(pitch.id, 'https://images.unsplash.com/photo-1556056504-517173641017?q=80&w=1920&auto=format&fit=crop', 'image')}
+                            className="px-2.5 py-1 text-xs bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg hover:bg-emerald-100 transition"
+                          >
+                            ⚽ Matchday Ball & Grass (Preset Image)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => addPreset(pitch.id, 'https://images.unsplash.com/photo-1529900748604-07564a03e7a6?q=80&w=1920&auto=format&fit=crop', 'image')}
+                            className="px-2.5 py-1 text-xs bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg hover:bg-emerald-100 transition"
+                          >
+                            🥅 Green Pitch Turf (Preset Image)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => addPreset(pitch.id, 'https://assets.mixkit.co/videos/preview/mixkit-playing-football-on-a-wet-field-40093-large.mp4', 'video')}
+                            className="px-2.5 py-1 text-xs bg-zinc-100 border border-zinc-200 text-zinc-700 rounded-lg hover:bg-zinc-200 transition"
+                          >
+                            🎥 Match Playing (Preset Video)
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Live Media Preview Box */}
+                      {pitch.video_url && parseMediaItems(pitch.video_url).length > 0 && (
+                        <div className="mt-4 p-4 bg-zinc-50 rounded-xl border border-zinc-200">
+                          <span className="text-xs font-semibold text-zinc-500 block mb-2">Live Sequence Preview:</span>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                            {parseMediaItems(pitch.video_url).map((media, index) => (
+                              <div key={media.id} className="relative aspect-video rounded-lg overflow-hidden bg-black border border-zinc-300 group">
+                                {media.type === 'image' ? (
+                                  <img
+                                    src={media.url}
+                                    className="w-full h-full object-cover"
+                                    alt={`Preview ${index + 1}`}
+                                  />
+                                ) : (
+                                  <video
+                                    key={media.url}
+                                    src={media.url}
+                                    muted
+                                    playsInline
+                                    className="w-full h-full object-cover"
+                                  />
+                                )}
+                                <div className="absolute top-1 left-1 bg-black/60 text-white font-bold text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1">
+                                  <span>#{index + 1}</span>
+                                  <span className="text-[9px] uppercase font-semibold text-emerald-400">
+                                    {media.type}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>

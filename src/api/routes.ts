@@ -1,6 +1,26 @@
 import { Router } from "express";
+import multer from "multer";
+import path from "path";
 
 const router = Router();
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, path.join(process.cwd(), "uploads"));
+  },
+  filename: (req, file, cb) => {
+    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
+    const ext = path.extname(file.originalname);
+    cb(null, file.fieldname + "-" + uniqueSuffix + ext);
+  }
+});
+
+const upload = multer({
+  storage,
+  limits: {
+    fileSize: 100 * 1024 * 1024, // 100MB limit for videos and media files
+  }
+});
 
 router.get("/health", (req, res) => {
   res.json({ status: "ok" });
@@ -138,6 +158,19 @@ router.get("/payment/due", async (req, res) => {
   } catch (error: any) {
     console.error("Payment error:", error);
     res.status(500).send(error.message);
+  }
+});
+
+router.post("/upload", upload.single("file"), (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: "No file uploaded" });
+    }
+    const fileUrl = `/uploads/${req.file.filename}`;
+    res.json({ url: fileUrl });
+  } catch (error: any) {
+    console.error("File upload error:", error);
+    res.status(500).json({ error: error.message });
   }
 });
 
