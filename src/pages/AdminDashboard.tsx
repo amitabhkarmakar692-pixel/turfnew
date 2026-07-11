@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/src/lib/supabase';
 import { Button } from '@/src/components/ui/Button';
 import { format } from 'date-fns';
-import { Upload, Loader2, Video, Image as ImageIcon, CheckCircle, AlertTriangle, ArrowUp, ArrowDown, Plus, Trash2 } from 'lucide-react';
+import { Upload, Loader2, Video, Image as ImageIcon, CheckCircle, AlertTriangle, ArrowUp, ArrowDown, Plus, Trash2, Calendar as CalendarIcon, Clock, Lock, Unlock, User, ShieldAlert, Check, X } from 'lucide-react';
+import { DayPicker } from 'react-day-picker';
+import 'react-day-picker/dist/style.css';
 
 interface PricingSetting {
   id: string;
@@ -334,8 +336,66 @@ export default function AdminDashboard() {
   const [manualPhone, setManualPhone] = useState('');
   const [manualPrice, setManualPrice] = useState<number>(30);
 
+  // Calendar & Slot Control states
+  const [controlDate, setControlDate] = useState<Date>(new Date());
+  const [blockReasons, setBlockReasons] = useState<Record<number, string>>({});
+  const [isBlocking, setIsBlocking] = useState<boolean>(false);
+
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'bookings' | 'manual' | 'settings'>('bookings');
+  const [activeTab, setActiveTab] = useState<'bookings' | 'manual' | 'settings' | 'calendar'>('bookings');
+
+  const handleBlockSlot = async (hour: number, reason?: string) => {
+    setIsBlocking(true);
+    try {
+      const dateStr = format(controlDate, 'yyyy-MM-dd');
+      const peakPlan = pricing.find(p => p.type === 'peak');
+      const offPeakPlan = pricing.find(p => p.type === 'off-peak');
+      const peakPrice = peakPlan ? peakPlan.price : 50;
+      const offPeakPrice = offPeakPlan ? offPeakPlan.price : 30;
+      const price = hour >= 16 ? peakPrice : offPeakPrice;
+
+      const { error } = await supabase.from('bookings').insert({
+        date: dateStr,
+        hour: hour,
+        customer_name: reason?.trim() || 'Blocked by Admin',
+        customer_phone: 'N/A',
+        price: price,
+        status: 'blocked'
+      });
+
+      if (error) {
+        if (error.code === '23505') {
+          throw new Error('This slot is already booked or blocked.');
+        }
+        throw error;
+      }
+
+      setMessage({ type: 'success', text: `Slot at ${hour === 12 ? 12 : hour % 12}:00 ${hour >= 12 ? 'PM' : 'AM'} blocked successfully.` });
+      setBlockReasons(prev => ({ ...prev, [hour]: '' }));
+      await fetchBookings();
+    } catch (err: any) {
+      console.error('Error blocking slot:', err);
+      setMessage({ type: 'error', text: err.message || 'Failed to block slot.' });
+    } finally {
+      setIsBlocking(false);
+    }
+  };
+
+  const handleUnblockSlot = async (bookingId: string, hour: number) => {
+    setIsBlocking(true);
+    try {
+      const { error } = await supabase.from('bookings').delete().eq('id', bookingId);
+      if (error) throw error;
+
+      setMessage({ type: 'success', text: `Slot at ${hour === 12 ? 12 : hour % 12}:00 ${hour >= 12 ? 'PM' : 'AM'} unblocked successfully.` });
+      await fetchBookings();
+    } catch (err: any) {
+      console.error('Error unblocking slot:', err);
+      setMessage({ type: 'error', text: err.message || 'Failed to unblock slot.' });
+    } finally {
+      setIsBlocking(false);
+    }
+  };
 
   useEffect(() => {
     checkUser();
@@ -578,17 +638,17 @@ export default function AdminDashboard() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">
-      <div className="flex items-center justify-between mb-8 border-b border-zinc-200 pb-4">
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:py-12 sm:px-6 lg:px-8">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8 border-b border-zinc-200 pb-4 text-left">
         <div>
-          <h1 className="text-3xl font-bold text-zinc-900">Admin Dashboard</h1>
-          <p className="text-zinc-600 mt-1">Manage reservations, pricing, and operational hours.</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-zinc-900">Admin Dashboard</h1>
+          <p className="text-zinc-600 text-sm mt-1">Manage reservations, pricing, and operational hours.</p>
         </div>
-        <Button variant="outline" onClick={handleSignOut}>Sign Out</Button>
+        <Button variant="outline" onClick={handleSignOut} className="self-start sm:self-auto">Sign Out</Button>
       </div>
 
-      <div className="mb-8 border-b border-zinc-200">
-        <nav className="-mb-px flex space-x-8">
+      <div className="mb-8 border-b border-zinc-200 overflow-x-auto scrollbar-none">
+        <nav className="-mb-px flex space-x-8 min-w-max">
           <button
             onClick={() => setActiveTab('bookings')}
             className={`whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm ${
@@ -598,6 +658,16 @@ export default function AdminDashboard() {
             }`}
           >
             Recent Bookings
+          </button>
+          <button
+            onClick={() => setActiveTab('calendar')}
+            className={`whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm ${
+              activeTab === 'calendar'
+                ? 'border-emerald-500 text-emerald-600'
+                : 'border-transparent text-zinc-500 hover:text-zinc-700 hover:border-zinc-300'
+            }`}
+          >
+            Calendar & Slots
           </button>
           <button
             onClick={() => setActiveTab('manual')}
@@ -636,82 +706,402 @@ export default function AdminDashboard() {
             <h2 className="text-2xl font-semibold text-zinc-900">Recent Bookings</h2>
             <p className="text-sm text-zinc-500 mt-1">View all customer reservations.</p>
           </div>
-          <div className="bg-white rounded-2xl border border-zinc-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-zinc-200">
-                <thead className="bg-zinc-50">
-                  <tr>
-                    <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Date & Time</th>
-                    <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Customer</th>
-                    <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Total</th>
-                    <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Due</th>
-                    <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Status</th>
-                    <th scope="col" className="px-6 py-3 text-right text-xs font-medium text-zinc-500 uppercase tracking-wider">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="bg-white divide-y divide-zinc-200">
-                  {bookings.map((booking) => {
-                    const isAdvancePaid = booking.status.includes('advance');
-                    const advanceAmount = isAdvancePaid ? 500 : (booking.status === 'confirmed' || booking.status === 'completed' || booking.status.includes('full') || booking.status === 'completed_cash' ? booking.price : 0);
-                    const dueAmount = booking.price - advanceAmount;
+          <div className="space-y-4">
+            {/* Desktop Table View */}
+            <div className="hidden md:block bg-white rounded-2xl border border-zinc-200 shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-zinc-200">
+                  <thead className="bg-zinc-50">
+                    <tr>
+                      <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Date & Time</th>
+                      <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Customer</th>
+                      <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Total</th>
+                      <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Due</th>
+                      <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Status</th>
+                      <th scope="col" className="px-6 py-3 text-right text-xs font-medium text-zinc-500 uppercase tracking-wider">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-zinc-200">
+                    {bookings.map((booking) => {
+                      const isAdvancePaid = booking.status.includes('advance');
+                      const advanceAmount = isAdvancePaid ? 500 : (booking.status === 'confirmed' || booking.status === 'completed' || booking.status.includes('full') || booking.status === 'completed_cash' ? booking.price : 0);
+                      const dueAmount = booking.price - advanceAmount;
 
-                    return (
-                    <tr key={booking.id}>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-zinc-900">
-                        {booking.date} at {booking.hour === 12 ? 12 : booking.hour % 12}:00 {booking.hour >= 12 ? 'PM' : 'AM'}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-zinc-900">
-                        <div>{booking.customer_name}</div>
-                        <div className="text-zinc-500 text-xs">{booking.customer_phone}</div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-zinc-900">
-                        ৳{booking.price}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-red-600">
-                        {dueAmount > 0 ? `৳${dueAmount}` : 'None'}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-zinc-900 capitalize">
-                        <span className={`px-3 py-1 inline-flex text-xs font-semibold rounded-full ${
-                          booking.status === 'cancelled' ? 'bg-red-100 text-red-800' :
-                          (booking.status === 'confirmed' || booking.status.includes('full') || booking.status === 'completed_cash') ? 'bg-emerald-100 text-emerald-800' : 
-                          booking.status.startsWith('paid_') ? 'bg-blue-100 text-blue-800' :
-                          'bg-zinc-100 text-zinc-800'
-                        }`}>
-                          {booking.status.replace(/_/g, ' ')}
-                        </span>
-                        {booking.status === 'cancelled' && booking.cancel_reason && (
-                          <div className="text-xs text-red-600 mt-1 max-w-[200px] truncate" title={booking.cancel_reason}>
-                            Reason: {booking.cancel_reason}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                        {booking.status !== 'cancelled' && (
-                          <div className="flex justify-end gap-2">
-                            {dueAmount > 0 ? (
-                              <Button size="sm" variant="outline" onClick={() => handleClearDue(booking.id)} className="text-emerald-600 border-emerald-200 hover:bg-emerald-50">
-                                Clear Due
+                      return (
+                      <tr key={booking.id}>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-zinc-900">
+                          {booking.date} at {booking.hour === 12 ? 12 : booking.hour % 12}:00 {booking.hour >= 12 ? 'PM' : 'AM'}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-zinc-900">
+                          <div>{booking.customer_name}</div>
+                          <div className="text-zinc-500 text-xs">{booking.customer_phone}</div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-zinc-900">
+                          ৳{booking.price}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-red-600">
+                          {dueAmount > 0 ? `৳${dueAmount}` : 'None'}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-zinc-900 capitalize">
+                          <span className={`px-3 py-1 inline-flex text-xs font-semibold rounded-full ${
+                            booking.status === 'cancelled' ? 'bg-red-100 text-red-800' :
+                            (booking.status === 'confirmed' || booking.status.includes('full') || booking.status === 'completed_cash') ? 'bg-emerald-100 text-emerald-800' : 
+                            booking.status.startsWith('paid_') ? 'bg-blue-100 text-blue-800' :
+                            'bg-zinc-100 text-zinc-800'
+                          }`}>
+                            {booking.status.replace(/_/g, ' ')}
+                          </span>
+                          {booking.status === 'cancelled' && booking.cancel_reason && (
+                            <div className="text-xs text-red-600 mt-1 max-w-[200px] truncate" title={booking.cancel_reason}>
+                              Reason: {booking.cancel_reason}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                          {booking.status !== 'cancelled' && (
+                            <div className="flex justify-end gap-2">
+                              {dueAmount > 0 ? (
+                                <Button size="sm" variant="outline" onClick={() => handleClearDue(booking.id)} className="text-emerald-600 border-emerald-200 hover:bg-emerald-50">
+                                  Clear Due
+                                </Button>
+                              ) : (
+                                <span className="text-zinc-400 self-center">All settled</span>
+                              )}
+                              <Button size="sm" variant="outline" onClick={() => { setBookingToCancel(booking.id); setCancelModalOpen(true); }} className="text-red-600 border-red-200 hover:bg-red-50">
+                                Cancel
                               </Button>
-                            ) : (
-                              <span className="text-zinc-400 self-center">All settled</span>
-                            )}
-                            <Button size="sm" variant="outline" onClick={() => { setBookingToCancel(booking.id); setCancelModalOpen(true); }} className="text-red-600 border-red-200 hover:bg-red-50">
-                              Cancel
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )})}
+                    {bookings.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="px-6 py-4 text-center text-sm text-zinc-500">
+                          No bookings found.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Mobile Card List View */}
+            <div className="block md:hidden space-y-4">
+              {bookings.map((booking) => {
+                const isAdvancePaid = booking.status.includes('advance');
+                const advanceAmount = isAdvancePaid ? 500 : (booking.status === 'confirmed' || booking.status === 'completed' || booking.status.includes('full') || booking.status === 'completed_cash' ? booking.price : 0);
+                const dueAmount = booking.price - advanceAmount;
+
+                return (
+                  <div key={booking.id} className="bg-white rounded-xl border border-zinc-200 p-4 shadow-sm space-y-3 text-left">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <p className="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider">Date & Time</p>
+                        <p className="text-sm font-semibold text-zinc-900 mt-0.5">
+                          {booking.date} at {booking.hour === 12 ? 12 : booking.hour % 12}:00 {booking.hour >= 12 ? 'PM' : 'AM'}
+                        </p>
+                      </div>
+                      <span className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full capitalize shrink-0 ${
+                        booking.status === 'cancelled' ? 'bg-red-100 text-red-800' :
+                        (booking.status === 'confirmed' || booking.status.includes('full') || booking.status === 'completed_cash') ? 'bg-emerald-100 text-emerald-800' : 
+                        booking.status.startsWith('paid_') ? 'bg-blue-100 text-blue-800' :
+                        'bg-zinc-100 text-zinc-800'
+                      }`}>
+                        {booking.status.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+
+                    <div className="border-t border-zinc-100 pt-2.5 text-xs">
+                      <p className="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider mb-0.5">Customer Info</p>
+                      <p className="font-semibold text-zinc-800">{booking.customer_name}</p>
+                      <p className="text-zinc-500">{booking.customer_phone}</p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 border-t border-zinc-100 pt-2.5 text-xs">
+                      <div>
+                        <span className="text-zinc-400 block font-medium">Total</span>
+                        <span className="font-semibold text-zinc-800 mt-0.5 block">৳{booking.price}</span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-400 block font-medium">Due</span>
+                        <span className={dueAmount > 0 ? "font-bold mt-0.5 block text-red-600" : "font-bold mt-0.5 block text-zinc-500"}>
+                          {dueAmount > 0 ? `৳${dueAmount}` : 'None'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {booking.status === 'cancelled' && booking.cancel_reason && (
+                      <div className="bg-red-50 p-2.5 rounded-lg text-[11px] text-red-800 border border-red-100 leading-relaxed">
+                        <span className="font-semibold">Cancellation Reason:</span> {booking.cancel_reason}
+                      </div>
+                    )}
+
+                    {booking.status !== 'cancelled' && (
+                      <div className="flex gap-2 pt-2 border-t border-zinc-100">
+                        {dueAmount > 0 ? (
+                          <Button size="sm" variant="outline" onClick={() => handleClearDue(booking.id)} className="flex-1 text-emerald-600 border-emerald-200 hover:bg-emerald-50 h-9">
+                            Clear Due
+                          </Button>
+                        ) : (
+                          <span className="flex-1 text-center py-1.5 text-zinc-400 text-xs font-semibold border border-dashed border-zinc-200 rounded-lg">All settled</span>
+                        )}
+                        <Button size="sm" variant="outline" onClick={() => { setBookingToCancel(booking.id); setCancelModalOpen(true); }} className="flex-1 text-red-600 border-red-200 hover:bg-red-50 h-9">
+                          Cancel
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {bookings.length === 0 && (
+                <div className="p-8 text-center text-sm text-zinc-500 bg-white rounded-xl border border-dashed border-zinc-200">
+                  No bookings found.
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+        )}
+
+        {/* Calendar & Slots Control */}
+        {activeTab === 'calendar' && (
+        <section className="mb-12">
+          <div className="mb-6 text-left">
+            <h2 className="text-2xl font-semibold text-zinc-900">Booking Calendar & Slots</h2>
+            <p className="text-sm text-zinc-500 mt-1">Select a date to view reservations, block or unblock specific hours, and manage bookings.</p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            {/* Left: Interactive Calendar */}
+            <div className="lg:col-span-5 bg-white p-6 rounded-2xl border border-zinc-200 shadow-sm flex flex-col items-center">
+              <h3 className="text-lg font-semibold text-zinc-900 mb-4 flex items-center gap-2 self-start w-full border-b border-zinc-100 pb-2">
+                <CalendarIcon className="h-5 w-5 text-emerald-600" />
+                Select Date
+              </h3>
+              <div className="w-full overflow-x-auto flex justify-center py-2">
+                <DayPicker
+                  mode="single"
+                  selected={controlDate}
+                  onSelect={(date) => {
+                    if (date) {
+                      setControlDate(date);
+                    }
+                  }}
+                  className="p-1 max-w-full text-sm"
+                  modifiersClassNames={{
+                    selected: "bg-emerald-600 text-white font-bold rounded-full",
+                    today: "font-bold text-emerald-600",
+                  }}
+                />
+              </div>
+              <div className="mt-4 p-3 bg-zinc-50 rounded-xl border border-zinc-100 text-xs text-zinc-500 text-left w-full space-y-1">
+                <p className="font-semibold text-zinc-700">Quick Stats for {format(controlDate, 'MMMM d, yyyy')}:</p>
+                {(() => {
+                  const dateStr = format(controlDate, 'yyyy-MM-dd');
+                  const dayBookings = bookings.filter(b => b.date === dateStr && b.status !== 'cancelled');
+                  const blockedCount = dayBookings.filter(b => b.status === 'blocked').length;
+                  const customerCount = dayBookings.length - blockedCount;
+                  
+                  let openTime = pitchSettings[0]?.open_time || 6;
+                  let closeTime = pitchSettings[0]?.close_time || 23;
+                  const totalSlots = closeTime - openTime + 1;
+                  const availableCount = totalSlots - dayBookings.length;
+
+                  return (
+                    <>
+                      <p>• Total Slots: <span className="font-medium text-zinc-800">{totalSlots}</span></p>
+                      <p>• Booked by Customers: <span className="font-medium text-emerald-600">{customerCount}</span></p>
+                      <p>• Blocked by Admin: <span className="font-medium text-amber-600">{blockedCount}</span></p>
+                      <p>• Remaining Available: <span className="font-medium text-blue-600">{availableCount}</span></p>
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {/* Right: Slots Controlling list */}
+            <div className="lg:col-span-7 space-y-4 text-left">
+              <div className="bg-white p-6 rounded-2xl border border-zinc-200 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-zinc-100 pb-4 mb-4 gap-2">
+                  <div>
+                    <h3 className="text-lg font-semibold text-zinc-900 flex items-center gap-2">
+                      <Clock className="h-5 w-5 text-emerald-600" />
+                      Slots for {format(controlDate, 'EEEE, MMMM d, yyyy')}
+                    </h3>
+                    <p className="text-xs text-zinc-500 mt-0.5">Control availability of each hour segment.</p>
+                  </div>
+                </div>
+
+                {/* Slots Grid/List */}
+                <div className="space-y-3">
+                  {(() => {
+                    const dateStr = format(controlDate, 'yyyy-MM-dd');
+                    const dayBookings = bookings.filter(b => b.date === dateStr);
+                    
+                    let openTime = pitchSettings[0]?.open_time || 6;
+                    let closeTime = pitchSettings[0]?.close_time || 23;
+                    const peakPlan = pricing.find(p => p.type === 'peak');
+                    const offPeakPlan = pricing.find(p => p.type === 'off-peak');
+                    const peakPrice = peakPlan ? peakPlan.price : 50;
+                    const offPeakPrice = offPeakPlan ? offPeakPlan.price : 30;
+
+                    const list = [];
+                    for (let hour = openTime; hour <= closeTime; hour++) {
+                      const activeBooking = dayBookings.find(b => b.hour === hour && b.status !== 'cancelled');
+                      const basePrice = hour >= 16 ? peakPrice : offPeakPrice;
+                      
+                      list.push({ hour, booking: activeBooking, basePrice });
+                    }
+
+                    return list.map(({ hour, booking, basePrice }) => {
+                      const timeStr = `${hour === 12 ? 12 : hour % 12}:00 ${hour >= 12 ? 'PM' : 'AM'}`;
+                      
+                      if (booking) {
+                        const isBlocked = booking.status === 'blocked';
+                        
+                        if (isBlocked) {
+                          return (
+                            <div key={hour} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-zinc-50 rounded-xl border border-zinc-200 gap-3 transition-colors">
+                              <div className="flex items-start gap-3">
+                                <div className="p-2 bg-amber-100 rounded-lg text-amber-700 mt-0.5 shrink-0">
+                                  <Lock className="h-4 w-4" />
+                                </div>
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-semibold text-zinc-800 text-sm">{timeStr}</span>
+                                    <span className="px-2 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800 rounded-full">Blocked</span>
+                                  </div>
+                                  <p className="text-xs text-zinc-500 mt-1 font-medium">Reason: {booking.customer_name}</p>
+                                </div>
+                              </div>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={isBlocking}
+                                onClick={() => handleUnblockSlot(booking.id, hour)}
+                                className="self-end sm:self-auto text-amber-700 border-amber-200 hover:bg-amber-50 h-9"
+                              >
+                                {isBlocking ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Unblock Slot'}
+                              </Button>
+                            </div>
+                          );
+                        }
+
+                        // Regular customer booking
+                        const isAdvancePaid = booking.status.includes('advance');
+                        const advanceAmount = isAdvancePaid ? 500 : (booking.status === 'confirmed' || booking.status === 'completed' || booking.status.includes('full') || booking.status === 'completed_cash' ? booking.price : 0);
+                        const dueAmount = booking.price - advanceAmount;
+
+                        return (
+                          <div key={hour} className="flex flex-col p-4 bg-emerald-50/40 rounded-xl border border-emerald-100 gap-3 transition-colors">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-100/50 pb-2">
+                              <div className="flex items-start gap-3">
+                                <div className="p-2 bg-emerald-100 rounded-lg text-emerald-700 mt-0.5 shrink-0">
+                                  <User className="h-4 w-4" />
+                                </div>
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-semibold text-zinc-900 text-sm">{timeStr}</span>
+                                    <span className={`px-2 py-0.5 text-[10px] font-semibold rounded-full capitalize ${
+                                      booking.status.includes('full') || booking.status === 'completed_cash' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
+                                    }`}>
+                                      {booking.status.replace(/_/g, ' ')}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-zinc-700 mt-1">
+                                    <span className="font-semibold">{booking.customer_name}</span> ({booking.customer_phone})
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="text-right text-xs shrink-0">
+                                <div className="text-zinc-500">Total: ৳{booking.price}</div>
+                                <div className={dueAmount > 0 ? "text-red-600 font-semibold" : "text-zinc-500 font-semibold"}>
+                                  {dueAmount > 0 ? `Due: ৳${dueAmount}` : 'Settled'}
+                                </div>
+                              </div>
+                            </div>
+                            
+                            <div className="flex justify-end gap-2">
+                              {dueAmount > 0 && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleClearDue(booking.id)}
+                                  className="text-emerald-700 border-emerald-200 hover:bg-emerald-50 h-8"
+                                >
+                                  Clear Due
+                                </Button>
+                              )}
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setBookingToCancel(booking.id);
+                                  setCancelModalOpen(true);
+                                }}
+                                className="text-red-600 border-red-200 hover:bg-red-50 h-8"
+                              >
+                                Cancel Booking
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      // Available slot
+                      return (
+                        <div key={hour} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-white rounded-xl border border-zinc-200 hover:border-emerald-300 gap-3 transition-all hover:shadow-sm">
+                          <div className="flex items-start gap-3">
+                            <div className="p-2 bg-zinc-100 rounded-lg text-zinc-500 mt-0.5 shrink-0">
+                              <Unlock className="h-4 w-4 text-emerald-600" />
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-semibold text-zinc-800 text-sm">{timeStr}</span>
+                                <span className="px-2 py-0.5 text-[10px] font-semibold bg-zinc-100 text-zinc-600 rounded-full">Available</span>
+                              </div>
+                              <p className="text-xs text-zinc-500 mt-1">Rate: ৳{basePrice}</p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 self-end sm:self-auto w-full sm:w-auto justify-end">
+                            <input
+                              type="text"
+                              placeholder="Reason (optional)"
+                              value={blockReasons[hour] || ''}
+                              onChange={(e) => setBlockReasons({ ...blockReasons, [hour]: e.target.value })}
+                              className="px-2.5 py-1.5 text-xs border border-zinc-200 rounded-lg focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 w-full sm:w-[130px]"
+                            />
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isBlocking}
+                              onClick={() => handleBlockSlot(hour, blockReasons[hour])}
+                              className="text-zinc-700 border-zinc-200 hover:bg-zinc-50 h-9 shrink-0"
+                            >
+                              {isBlocking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Block'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                setManualDate(format(controlDate, 'yyyy-MM-dd'));
+                                setManualHour(hour);
+                                setManualPrice(basePrice);
+                                setActiveTab('manual');
+                              }}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 h-9"
+                            >
+                              Book
                             </Button>
                           </div>
-                        )}
-                      </td>
-                    </tr>
-                  )})}
-                  {bookings.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="px-6 py-4 text-center text-sm text-zinc-500">
-                        No bookings found.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
             </div>
           </div>
         </section>

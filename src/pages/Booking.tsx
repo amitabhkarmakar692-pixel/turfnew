@@ -6,6 +6,7 @@ import { cn } from "@/src/lib/utils";
 import { supabase } from "@/src/lib/supabase";
 import { DayPicker } from "react-day-picker";
 import "react-day-picker/dist/style.css";
+import { motion, AnimatePresence } from "motion/react";
 
 interface Slot {
   time: string;
@@ -45,10 +46,14 @@ export default function Booking() {
       const [pitchRes, pricingRes, bookingsRes] = await Promise.all([
         supabase.from('pitch_settings').select('*').limit(1),
         supabase.from('pricing_settings').select('*'),
-        supabase.from('bookings').select('hour').eq('date', dateStr)
+        supabase.from('bookings').select('hour, status').eq('date', dateStr)
       ]);
 
-      const bookedHours = new Set(bookingsRes.data?.map(b => b.hour) || []);
+      const bookedHours = new Set(
+        bookingsRes.data
+          ?.filter(b => b.status !== 'cancelled')
+          .map(b => b.hour) || []
+      );
 
       let openTime = 6;
       let closeTime = 23;
@@ -200,9 +205,61 @@ export default function Booking() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">
-      <div className="mb-8 text-center">
-        <h1 className="text-3xl font-bold tracking-tight text-zinc-900">Book a Pitch</h1>
-        <p className="mt-2 text-zinc-600">Select your preferred date and time.</p>
+      <div className="mb-12 text-center">
+        <h1 className="text-3xl font-extrabold tracking-tight text-zinc-900 sm:text-4xl">Book a Pitch</h1>
+        <p className="mt-2 text-zinc-600">Secure your match on our FIFA-approved artificial grass turf</p>
+      </div>
+
+      {/* Premium Animated Stepper */}
+      <div className="mb-14 max-w-md mx-auto px-4">
+        <div className="relative flex items-center justify-between">
+          {/* Progress Line */}
+          <div className="absolute left-0 top-1/2 h-[3px] w-full -translate-y-1/2 bg-zinc-200 rounded-full" />
+          <motion.div
+            className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 bg-emerald-600 rounded-full"
+            initial={{ width: "0%" }}
+            animate={{ width: `${((step - 1) / 3) * 100}%` }}
+            transition={{ duration: 0.5, ease: "easeInOut" }}
+          />
+
+          {[
+            { s: 1, label: "Slot" },
+            { s: 2, label: "Details" },
+            { s: 3, label: "Payment" },
+            { s: 4, label: "Confirm" }
+          ].map((item) => {
+            const isCompleted = step > item.s;
+            const isActive = step === item.s;
+            return (
+              <div key={item.s} className="relative z-10 flex flex-col items-center">
+                <motion.div
+                  className={cn(
+                    "flex h-9 w-9 items-center justify-center rounded-full border-2 text-xs font-bold transition-all duration-300",
+                    isCompleted
+                      ? "border-emerald-600 bg-emerald-600 text-white"
+                      : isActive
+                      ? "border-emerald-600 bg-white text-emerald-600 shadow-md ring-4 ring-emerald-50"
+                      : "border-zinc-200 bg-white text-zinc-400"
+                  )}
+                  animate={{
+                    scale: isActive ? 1.15 : 1,
+                  }}
+                  transition={{ type: "spring", stiffness: 300, damping: 20 }}
+                >
+                  {isCompleted ? "✓" : item.s}
+                </motion.div>
+                <span
+                  className={cn(
+                    "absolute top-11 whitespace-nowrap text-[11px] font-bold transition-colors duration-300",
+                    isActive ? "text-emerald-700" : isCompleted ? "text-emerald-600" : "text-zinc-400"
+                  )}
+                >
+                  {item.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm md:p-8">
@@ -213,23 +270,25 @@ export default function Booking() {
                 <CalendarIcon className="h-5 w-5 text-emerald-600" />
                 Select Date
               </h2>
-              <div className="flex justify-center">
-                <DayPicker
-                  mode="single"
-                  selected={selectedDate}
-                  onSelect={(date) => {
-                    if (date) {
-                      setSelectedDate(date);
-                      setSelectedSlot(null);
-                    }
-                  }}
-                  disabled={{ before: new Date() }}
-                  className="bg-zinc-50/50 p-4 rounded-xl border border-zinc-100"
-                  modifiersClassNames={{
-                    selected: "bg-emerald-600 text-white font-bold",
-                    today: "font-bold text-emerald-600",
-                  }}
-                />
+              <div className="flex justify-center w-full overflow-x-auto max-w-full pb-1">
+                <div className="inline-block min-w-0">
+                  <DayPicker
+                    mode="single"
+                    selected={selectedDate}
+                    onSelect={(date) => {
+                      if (date) {
+                        setSelectedDate(date);
+                        setSelectedSlot(null);
+                      }
+                    }}
+                    disabled={{ before: new Date() }}
+                    className="bg-zinc-50/50 p-2 sm:p-4 rounded-xl border border-zinc-100 max-w-full text-sm"
+                    modifiersClassNames={{
+                      selected: "bg-emerald-600 text-white font-bold",
+                      today: "font-bold text-emerald-600",
+                    }}
+                  />
+                </div>
               </div>
             </div>
 

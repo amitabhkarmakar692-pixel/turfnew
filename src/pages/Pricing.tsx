@@ -4,6 +4,7 @@ import { Check, Loader2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { cn } from "@/src/lib/utils";
 import { supabase } from "@/src/lib/supabase";
+import { motion } from "motion/react";
 
 interface PricingPlan {
   id: string;
@@ -82,22 +83,31 @@ export default function Pricing() {
   return (
     <div className="bg-zinc-50 py-24 sm:py-32">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="mx-auto max-w-4xl text-center">
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.6 }}
+          className="mx-auto max-w-4xl text-center"
+        >
           <h2 className="text-base font-semibold leading-7 text-emerald-600">Pricing</h2>
           <p className="mt-2 text-4xl font-bold tracking-tight text-zinc-900 sm:text-5xl">
             Play more, pay less
           </p>
-        </div>
-        <p className="mx-auto mt-6 max-w-2xl text-center text-lg leading-8 text-zinc-600">
-          Choose the right slot for your team. We offer competitive rates for peak and off-peak hours.
-        </p>
+          <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-zinc-600">
+            Choose the right slot for your team. We offer competitive rates for peak and off-peak hours.
+          </p>
+        </motion.div>
 
         <div className="isolate mx-auto mt-16 grid max-w-md grid-cols-1 gap-y-8 sm:mt-20 lg:mx-0 lg:max-w-none lg:grid-cols-3 lg:gap-x-8 xl:gap-x-12">
-          {plans.map((plan) => (
-            <div 
+          {plans.map((plan, idx) => (
+            <motion.div 
               key={plan.id}
+              initial={{ opacity: 0, y: 30 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6, delay: idx * 0.1, type: "spring", stiffness: 80 }}
+              whileHover={{ y: -8, scale: 1.02 }}
               className={cn(
-                "rounded-3xl p-8 xl:p-10 bg-white relative",
+                "rounded-3xl p-8 xl:p-10 bg-white relative transition-shadow duration-300 hover:shadow-xl",
                 plan.type === 'peak' ? "ring-2 ring-emerald-600 shadow-2xl" : "ring-1 ring-zinc-200"
               )}
             >
@@ -119,7 +129,7 @@ export default function Pricing() {
               >
                 <Link to={`/booking?type=${plan.type}`}>Book Slot</Link>
               </Button>
-              <ul className="mt-8 space-y-3 text-sm leading-6 text-zinc-600">
+              <ul className="mt-8 space-y-3 text-sm leading-6 text-zinc-600 text-left">
                 <li className="flex gap-x-3">
                   <Check className="h-6 w-5 flex-none text-emerald-600" aria-hidden="true" />
                   {plan.time_range}
@@ -131,11 +141,17 @@ export default function Pricing() {
                   </li>
                 ))}
               </ul>
-            </div>
+            </motion.div>
           ))}
         </div>
 
-        <div className="mt-20 rounded-2xl bg-zinc-900 px-6 py-12 sm:p-16 lg:flex lg:items-center lg:justify-between text-center lg:text-left">
+        <motion.div
+          initial={{ opacity: 0, y: 40 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.6 }}
+          className="mt-20 rounded-2xl bg-zinc-900 px-6 py-12 sm:p-16 lg:flex lg:items-center lg:justify-between text-center lg:text-left"
+        >
           <div>
             <h3 className="text-2xl font-bold tracking-tight text-white">Need a long-term commitment?</h3>
             <p className="mt-4 text-lg text-zinc-300">
@@ -143,11 +159,11 @@ export default function Pricing() {
             </p>
           </div>
           <div className="mt-8 flex justify-center lg:mt-0 lg:flex-shrink-0">
-            <Button size="lg" className="bg-white text-zinc-900 hover:bg-zinc-100">
+            <Button size="lg" className="bg-white text-zinc-900 hover:bg-zinc-100 transition-transform hover:scale-105 duration-200">
               Contact Sales
             </Button>
           </div>
-        </div>
+        </motion.div>
       </div>
     </div>
   );

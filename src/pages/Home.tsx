@@ -4,6 +4,7 @@ import { Clock, MapPin, Shield, Star, Trophy, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 import { motion } from "motion/react";
 import { supabase } from "@/src/lib/supabase";
+import PitchSimulator from "../components/PitchSimulator";
 
 interface MediaItem {
   id: string;
@@ -174,11 +175,11 @@ export default function Home() {
             <p className="mx-auto mt-6 max-w-2xl text-lg text-zinc-300 sm:text-xl">
               Premium FIFA-approved artificial grass. Floodlit pitches for 5v5 and 7v7 matches. Open 24/7 for the love of the game.
             </p>
-            <div className="mt-10 flex items-center justify-center gap-4">
-              <Button size="lg" asChild>
+            <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4 max-w-sm mx-auto sm:max-w-none px-4">
+              <Button size="lg" className="w-full sm:w-auto" asChild>
                 <Link to="/booking">Book a Pitch</Link>
               </Button>
-              <Button size="lg" variant="outline" className="bg-transparent text-white border-white hover:bg-white hover:text-zinc-950" asChild>
+              <Button size="lg" variant="outline" className="w-full sm:w-auto bg-transparent text-white border-white hover:bg-white hover:text-zinc-950" asChild>
                 <Link to="/pricing">View Pricing</Link>
               </Button>
             </div>
@@ -186,13 +187,22 @@ export default function Home() {
         </div>
       </section>
 
+      {/* Interactive Pitch Simulator Section */}
+      <PitchSimulator />
+
       {/* Features Section */}
       <section className="py-24 bg-zinc-50">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="text-center">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, margin: "-100px" }}
+            transition={{ duration: 0.6 }}
+            className="text-center"
+          >
             <h2 className="text-3xl font-bold tracking-tight text-zinc-900 sm:text-4xl">Why Choose Xlade?</h2>
             <p className="mt-4 text-lg text-zinc-600">The ultimate destination for amateur and professional players.</p>
-          </div>
+          </motion.div>
 
           <div className="mt-20 grid grid-cols-1 gap-12 sm:grid-cols-2 lg:grid-cols-3">
             {[
@@ -227,28 +237,52 @@ export default function Home() {
                 icon: Users,
               }
             ].map((feature, idx) => (
-              <div key={idx} className="flex flex-col items-center text-center">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600">
+              <motion.div
+                key={idx}
+                initial={{ opacity: 0, y: 30 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, margin: "-50px" }}
+                transition={{ duration: 0.5, delay: idx * 0.1, ease: "easeOut" }}
+                className="flex flex-col items-center text-center p-6 bg-white rounded-2xl border border-zinc-200/50 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all duration-300"
+              >
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600 mb-6 shrink-0 transition-transform hover:scale-110 duration-300">
                   <feature.icon className="h-8 w-8" />
                 </div>
-                <h3 className="mt-6 text-xl font-semibold text-zinc-900">{feature.title}</h3>
-                <p className="mt-2 text-zinc-600 leading-relaxed">{feature.description}</p>
-              </div>
+                <h3 className="text-xl font-semibold text-zinc-900">{feature.title}</h3>
+                <p className="mt-2 text-zinc-600 leading-relaxed text-sm">{feature.description}</p>
+              </motion.div>
             ))}
           </div>
         </div>
       </section>
 
       {/* CTA Section */}
-      <section className="bg-emerald-600 py-16 sm:py-24">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 text-center">
-          <h2 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">Ready to step onto the pitch?</h2>
-          <p className="mt-4 text-lg text-emerald-100">Secure your slot now before someone else takes it.</p>
-          <div className="mt-8 flex justify-center">
-            <Button size="lg" variant="secondary" className="bg-zinc-900 text-white hover:bg-zinc-800" asChild>
-              <Link to="/booking">Check Availability</Link>
-            </Button>
-          </div>
+      <section className="bg-emerald-600 py-16 sm:py-24 relative overflow-hidden">
+        <div className="absolute inset-0 pointer-events-none opacity-10">
+          <svg className="w-full h-full" xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+            <defs>
+              <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                <path d="M 20 0 L 0 0 0 20" fill="none" stroke="white" strokeWidth="1" />
+              </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#grid)" />
+          </svg>
+        </div>
+        <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 text-center">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            whileInView={{ opacity: 1, scale: 1 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.6 }}
+          >
+            <h2 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">Ready to step onto the pitch?</h2>
+            <p className="mt-4 text-lg text-emerald-100">Secure your slot now before someone else takes it.</p>
+            <div className="mt-8 flex justify-center">
+              <Button size="lg" variant="secondary" className="bg-zinc-900 text-white hover:bg-zinc-800 shadow-lg transform hover:scale-105 transition-all duration-300" asChild>
+                <Link to="/booking">Check Availability</Link>
+              </Button>
+            </div>
+          </motion.div>
         </div>
       </section>
     </div>
