@@ -52,6 +52,7 @@ export default function AdminDashboard() {
   const [videoErrors, setVideoErrors] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState<Record<string, boolean>>({});
   const [uploadError, setUploadError] = useState<Record<string, string>>({});
+  const [sqlCopied, setSqlCopied] = useState(false);
 
   const parseMediaItems = (videoUrlStr: string | undefined): MediaItem[] => {
     if (!videoUrlStr) return [];
@@ -92,9 +93,17 @@ export default function AdminDashboard() {
     });
   };
 
-  const updateMediaItems = (pitchId: string, items: MediaItem[]) => {
+  const updateMediaItems = async (pitchId: string, items: MediaItem[]) => {
     const serialized = JSON.stringify(items.map(item => ({ url: item.url, type: item.type })));
     handlePitchChange(pitchId, 'video_url', serialized);
+    try {
+      await supabase
+        .from('pitch_settings')
+        .update({ video_url: serialized })
+        .eq('id', pitchId);
+    } catch (e) {
+      console.warn("Auto-save of sequence failed, but changes will save on Save Settings click:", e);
+    }
   };
 
   const handleFileUpload = async (pitchId: string, file: File) => {
@@ -172,71 +181,100 @@ export default function AdminDashboard() {
         }
       }
 
+      let uploadedUrl = "";
       const bucketName = 'pitch-media';
       const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
       const ext = file.name.substring(file.name.lastIndexOf('.'));
       const filename = `uploads/${uniqueSuffix}${ext}`;
 
-      // Upload file directly to Supabase Storage
-      let { data: uploadData, error: uploadErr } = await supabase.storage
-        .from(bucketName)
-        .upload(filename, fileToUpload, {
-          cacheControl: '3600',
-          upsert: true
-        });
+      // Layer 1: Try to upload directly to Supabase Storage
+      try {
+        let { data: uploadData, error: uploadErr } = await supabase.storage
+          .from(bucketName)
+          .upload(filename, fileToUpload, {
+            cacheControl: '3600',
+            upsert: true
+          });
 
-      // If the bucket doesn't exist, try to create it automatically and retry
-      if (uploadErr && (uploadErr.message?.includes('not found') || uploadErr.message?.includes('bucket'))) {
-        console.log("Bucket not found. Attempting to create bucket:", bucketName);
-        const { error: createErr } = await supabase.storage.createBucket(bucketName, {
-          public: true
-        });
+        if (uploadErr && (uploadErr.message?.includes('not found') || uploadErr.message?.includes('bucket'))) {
+          console.log("Bucket not found. Attempting to create bucket:", bucketName);
+          const { error: createErr } = await supabase.storage.createBucket(bucketName, {
+            public: true
+          });
+          
+          if (!createErr) {
+            const retry = await supabase.storage
+              .from(bucketName)
+              .upload(filename, fileToUpload, {
+                cacheControl: '3600',
+                upsert: true
+              });
+            uploadData = retry.data;
+            uploadErr = retry.error;
+          }
+        }
+
+        if (uploadErr) {
+          throw uploadErr;
+        }
+
+        const { data: publicUrlData } = supabase.storage
+          .from(bucketName)
+          .getPublicUrl(filename);
+
+        if (publicUrlData?.publicUrl) {
+          uploadedUrl = publicUrlData.publicUrl;
+        } else {
+          throw new Error("Failed to retrieve public URL from Supabase Storage.");
+        }
+      } catch (storageError: any) {
+        console.warn("Direct Supabase Storage upload failed. Checking local backup option:", storageError.message || storageError);
         
-        if (!createErr) {
-          const retry = await supabase.storage
-            .from(bucketName)
-            .upload(filename, fileToUpload, {
-              cacheControl: '3600',
-              upsert: true
+        // Layer 2 Fallback: If Supabase Storage upload fails, and file is small enough (< 4MB), upload to Local API
+        if (fileToUpload.size <= 4 * 1024 * 1024) {
+          try {
+            const formData = new FormData();
+            formData.append("file", fileToUpload);
+
+            const res = await fetch("/api/upload", {
+              method: "POST",
+              body: formData,
             });
-          uploadData = retry.data;
-          uploadErr = retry.error;
+
+            if (res.ok) {
+              const data = await res.json();
+              if (data.url) {
+                uploadedUrl = data.url;
+              } else {
+                throw new Error("No URL returned from local server.");
+              }
+            } else {
+              throw new Error(`Local server returned status: ${res.status}`);
+            }
+          } catch (localError: any) {
+            throw new Error(`Both direct Supabase upload and local backup failed.\nDirect: ${storageError.message || storageError}\nLocal backup: ${localError.message || localError}`);
+          }
+        } else {
+          // File is too large for local upload fallback (over 4MB limit), so throw the original Supabase storage error
+          throw new Error(
+            `Supabase Storage upload failed: ${storageError.message || storageError}. \n\n` +
+            `Your file is too large (${(fileToUpload.size / 1024 / 1024).toFixed(1)}MB) for serverless local uploads, meaning it must be uploaded directly to Supabase Storage. Please create the public bucket and policies in your Supabase project to allow direct uploads.`
+          );
         }
       }
 
-      if (uploadErr) {
-        throw new Error(
-          `Supabase Storage upload failed: ${uploadErr.message}. \n\n` +
-          `How to fix this in your Supabase project:\n` +
-          `1. Go to your Supabase Dashboard -> Storage.\n` +
-          `2. Create a new public bucket named "${bucketName}".\n` +
-          `3. Run this SQL in your Supabase SQL Editor to configure bucket and policies:\n\n` +
-          `INSERT INTO storage.buckets (id, name, public) VALUES ('${bucketName}', '${bucketName}', true) ON CONFLICT DO NOTHING;\n` +
-          `CREATE POLICY "Allow Public Access" ON storage.objects FOR SELECT USING (bucket_id = '${bucketName}');\n` +
-          `CREATE POLICY "Allow Public Uploads" ON storage.objects FOR INSERT WITH CHECK (bucket_id = '${bucketName}');\n` +
-          `CREATE POLICY "Allow Public Updates" ON storage.objects FOR UPDATE USING (bucket_id = '${bucketName}');`
-        );
-      }
-
-      // Get public URL
-      const { data: publicUrlData } = supabase.storage
-        .from(bucketName)
-        .getPublicUrl(filename);
-
-      const publicUrl = publicUrlData?.publicUrl;
-
-      if (!publicUrl) {
-        throw new Error("Failed to retrieve public URL from Supabase Storage.");
+      if (!uploadedUrl) {
+        throw new Error("Failed to obtain a valid upload URL.");
       }
 
       const currentPitch = pitchSettings.find(p => p.id === pitchId);
       const currentItems = parseMediaItems(currentPitch?.video_url);
       const newItem: MediaItem = {
         id: `media-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
-        url: publicUrl,
+        url: uploadedUrl,
         type: isImage ? 'image' : 'video'
       };
-      updateMediaItems(pitchId, [...currentItems, newItem]);
+      await updateMediaItems(pitchId, [...currentItems, newItem]);
       setVideoErrors(prev => ({ ...prev, [pitchId]: "OK" }));
     } catch (error: any) {
       console.error("Upload error:", error);
@@ -970,15 +1008,81 @@ export default function AdminDashboard() {
                           </label>
                         </div>
                         
-                        {uploadError[pitch.id] && (
-                          <div className="mt-2.5 p-3 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2.5 text-xs text-red-700">
-                            <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
-                            <div>
-                              <p className="font-semibold">Upload failed</p>
-                              <p className="mt-0.5">{uploadError[pitch.id]}</p>
+                        {uploadError[pitch.id] && (() => {
+                          const isStorageError = uploadError[pitch.id].includes("Supabase Storage") || 
+                                                 uploadError[pitch.id].includes("bucket") || 
+                                                 uploadError[pitch.id].includes("policies");
+                          
+                          if (isStorageError) {
+                            return (
+                              <div className="mt-3 bg-amber-50 border border-amber-200 rounded-xl p-5 text-zinc-800 space-y-4 shadow-sm text-left">
+                                <div className="flex items-start gap-3">
+                                  <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
+                                  <div>
+                                    <h4 className="font-semibold text-zinc-900 text-sm">Supabase Storage Setup Required</h4>
+                                    <p className="text-xs text-zinc-600 mt-1 leading-relaxed">
+                                      Your file is too large for local server backup and must be uploaded directly to Supabase Storage. However, the <code className="bg-amber-100/80 text-amber-900 px-1 rounded font-mono text-[10px]">pitch-media</code> public bucket and policy are not fully set up in your Supabase project.
+                                    </p>
+                                  </div>
+                                </div>
+                                
+                                <div className="text-xs space-y-2 border-t border-amber-200/60 pt-3">
+                                  <p className="font-semibold text-zinc-700">Follow these 3 simple steps to fix this in under a minute:</p>
+                                  <ol className="list-decimal list-inside space-y-1.5 text-zinc-600 pl-1">
+                                    <li>Go to your <a href="https://supabase.com/dashboard" target="_blank" rel="noreferrer" className="text-emerald-600 hover:text-emerald-700 font-semibold underline">Supabase Dashboard</a>.</li>
+                                    <li>Select your project, click on <strong>Storage</strong> in the left menu, and create a new <strong>public</strong> bucket named <code className="bg-amber-100/80 text-amber-900 px-1 rounded font-mono font-bold">pitch-media</code>.</li>
+                                    <li>Go to the <strong>SQL Editor</strong>, paste the script below, and click <strong>Run</strong> to configure policies:</li>
+                                  </ol>
+                                </div>
+
+                                <div className="relative">
+                                  <pre className="bg-zinc-950 text-zinc-200 text-[10px] font-mono p-3 rounded-lg overflow-x-auto border border-zinc-800 max-h-[150px] leading-relaxed select-all">
+                                    {`INSERT INTO storage.buckets (id, name, public) 
+VALUES ('pitch-media', 'pitch-media', true) 
+ON CONFLICT (id) DO NOTHING;
+
+CREATE POLICY "Allow Public Access" ON storage.objects 
+  FOR SELECT USING (bucket_id = 'pitch-media');
+
+CREATE POLICY "Allow Public Uploads" ON storage.objects 
+  FOR INSERT WITH CHECK (bucket_id = 'pitch-media');
+
+CREATE POLICY "Allow Public Updates" ON storage.objects 
+  FOR UPDATE USING (bucket_id = 'pitch-media');
+
+CREATE POLICY "Allow Public Deletes" ON storage.objects 
+  FOR DELETE USING (bucket_id = 'pitch-media');`}
+                                  </pre>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const sql = `INSERT INTO storage.buckets (id, name, public) VALUES ('pitch-media', 'pitch-media', true) ON CONFLICT (id) DO NOTHING;\n\nCREATE POLICY "Allow Public Access" ON storage.objects FOR SELECT USING (bucket_id = 'pitch-media');\n\nCREATE POLICY "Allow Public Uploads" ON storage.objects FOR INSERT WITH CHECK (bucket_id = 'pitch-media');\n\nCREATE POLICY "Allow Public Updates" ON storage.objects FOR UPDATE USING (bucket_id = 'pitch-media');\n\nCREATE POLICY "Allow Public Deletes" ON storage.objects FOR DELETE USING (bucket_id = 'pitch-media');`;
+                                      navigator.clipboard.writeText(sql);
+                                      setSqlCopied(true);
+                                      setTimeout(() => setSqlCopied(false), 2000);
+                                    }}
+                                    className="absolute right-2 top-2 px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-900 text-zinc-100 font-medium text-[11px] rounded border border-zinc-700 transition shadow-sm cursor-pointer"
+                                  >
+                                    {sqlCopied ? "✓ Copied!" : "📋 Copy SQL"}
+                                  </button>
+                                </div>
+                                <div className="text-[10px] text-zinc-500 text-center font-medium">
+                                  Once done, try uploading your file again. It will upload and save automatically!
+                                </div>
+                              </div>
+                            );
+                          }
+                          
+                          return (
+                            <div className="mt-2.5 p-3 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2.5 text-xs text-red-700 text-left">
+                              <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
+                              <div>
+                                <p className="font-semibold">Upload failed</p>
+                                <p className="mt-0.5 whitespace-pre-line">{uploadError[pitch.id]}</p>
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </div>
                       
                       {/* Presets and Helpers */}
